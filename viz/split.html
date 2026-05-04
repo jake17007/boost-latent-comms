@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>RecursiveMAS — Telepathy vs Plan (real run)</title>
+<style>
+  :root {
+    --bg: #07080d;
+    --fg: #d8dce6;
+    --dim: #6b7280;
+    --planner: #ff6b6b;
+    --critic:  #c5a8ff;
+    --solver:  #4ecdc4;
+    --text-mas: #ffb547;
+    --accent:  #c5a8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
+  #wrap { display: grid; grid-template-rows: 1fr auto; height: 100vh; }
+  #topbar { display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 24px; border-bottom: 1px solid rgba(255,255,255,0.06);
+    background: rgba(7,8,13,0.85); }
+  #topbar h1 { margin: 0; font-size: 13px; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  #topbar .task { color: var(--dim); font-size: 12px; max-width: 50%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #panels { display: grid; grid-template-columns: 300px 1fr 1fr 320px;
+    grid-template-rows: 1fr 320px; gap: 1px;
+    background: rgba(255,255,255,0.06); position: relative; min-height: 0; }
+  #left-side    { grid-column: 1; grid-row: 1 / span 2; }
+  #left-panel   { grid-column: 2; grid-row: 1; }
+  #right-panel  { grid-column: 3; grid-row: 1; border-left: 3px solid rgba(255,255,255,0.35); }
+  #right-side   { grid-column: 4; grid-row: 1 / span 2; }
+  #left-simple  { grid-column: 2; grid-row: 2; }
+  #right-simple { grid-column: 3; grid-row: 2; border-left: 3px solid rgba(255,255,255,0.35); }
+  .panel { position: relative; background: var(--bg); }
+  .canvas-wrap { width: 100%; height: 100%; position: relative; min-width: 0; }
+  .canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+  .simple-diagram { background: var(--bg); display: flex; flex-direction: column;
+    justify-content: flex-start; gap: 0; padding: 22px 14px 18px; position: relative;
+    min-width: 0; overflow: hidden; }
+  .simple-diagram .agents-row { display: flex; align-items: flex-start;
+    justify-content: center; gap: 8px; flex: 0 0 auto; }
+  #left-simple  .agents-row { padding-right: 40px; }
+  #right-simple .agents-row { padding-left: 40px; }
+  .simple-diagram .diag-label { position: absolute; top: 6px; left: 12px;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--dim); font-weight: 600; }
+  .agent-box { flex: 1 1 0; min-width: 0; padding: 8px;
+    height: 150px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border: 2px solid rgba(255,255,255,0.18); border-radius: 14px;
+    font-size: 18px; text-align: center; line-height: 1.3; font-weight: 600;
+    background: rgba(255,255,255,0.02); transition: all 0.25s ease; }
+  .agent-box .role { font-size: 13px; color: var(--dim); text-transform: uppercase;
+    letter-spacing: 0.06em; margin-top: 6px; font-weight: 400; }
+  /* Role colors — match the dots in the latent-space scenes above */
+  .agent-box[data-agent="alice"]   { color: var(--planner); border-color: rgba(255,107,107,0.45); }
+  .agent-box[data-agent="bob"]     { color: var(--critic);  border-color: rgba(197,168,255,0.45); }
+  .agent-box[data-agent="charlie"] { color: var(--solver);  border-color: rgba(78,205,196,0.45); }
+  .agent-box.done { opacity: 0.55; }
+  .agent-box.working[data-agent="alice"] {
+    background: rgba(255,107,107,0.18);
+    border-color: var(--planner);
+    box-shadow: 0 0 28px rgba(255,107,107,0.55); transform: scale(1.05);
+  }
+  .agent-box.working[data-agent="bob"] {
+    background: rgba(197,168,255,0.18);
+    border-color: var(--critic);
+    box-shadow: 0 0 28px rgba(197,168,255,0.55); transform: scale(1.05);
+  }
+  .agent-box.working[data-agent="charlie"] {
+    background: rgba(78,205,196,0.18);
+    border-color: var(--solver);
+    box-shadow: 0 0 28px rgba(78,205,196,0.55); transform: scale(1.05);
+  }
+  .arrow { position: relative; flex: 0 0 28px; height: 3px;
+    align-self: flex-start; margin-top: 73px;
+    background: rgba(255,255,255,0.15); transition: background 0.25s; }
+  .arrow::after { content: ''; position: absolute; right: -1px; top: -6px;
+    border-left: 12px solid rgba(255,255,255,0.15);
+    border-top: 7px solid transparent; border-bottom: 7px solid transparent;
+    transition: border-color 0.25s; }
+  .arrow.active.tel { background: var(--solver); }
+  .arrow.active.tel::after { border-left-color: var(--solver); }
+  .arrow.dashed.active { background: repeating-linear-gradient(90deg,
+    var(--text-mas) 0 6px, transparent 6px 11px); }
+  .arrow.dashed.active::after { border-left-color: var(--text-mas); }
+  .done-text { font-size: 22px; font-weight: 800; letter-spacing: 0.18em;
+    color: var(--accent);
+    text-shadow: 0 0 18px rgba(197,168,255,0.6); }
+  .panel-header { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 5; padding: 14px 32px; border-radius: 12px; min-width: 360px;
+    background: rgba(7,8,13,0.85); border: 1px solid rgba(255,255,255,0.10);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    text-align: center; white-space: nowrap; }
+  .panel-header .method { font-size: 20px; font-weight: 700; letter-spacing: 0.04em;
+    white-space: nowrap; }
+  .panel-header .method.telepathy { color: var(--solver); }
+  .panel-header .method.plan { color: var(--text-mas); }
+  /* Footer area inside each simple-diagram (status, progress, timing, DONE) */
+  .diag-footer { display: flex; flex-direction: column; align-items: stretch;
+    gap: 8px; margin-top: 16px; padding: 0 4px; }
+  .status-stack { position: relative; min-height: 32px; }
+  .status-stack > * { position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center;
+    transition: opacity 0.3s ease; }
+  .diag-footer .status { font-size: 14px; text-align: center;
+    font-weight: 600; color: var(--fg); }
+  .simple-diagram.complete .status-stack .status { opacity: 0; }
+  .simple-diagram:not(.complete) .status-stack .done-text { opacity: 0; }
+  .diag-footer .progress { width: 100%; height: 10px;
+    background: rgba(255,255,255,0.10); border-radius: 6px; overflow: hidden; }
+  .diag-footer .progress-fill { height: 100%; width: 0%;
+    transition: width 0.05s linear, background 0.25s; }
+  #left-simple  .progress-fill { background: var(--solver); }
+  #right-simple .progress-fill { background: var(--text-mas); }
+  .simple-diagram.complete .progress-fill { background: var(--accent); }
+  .diag-footer .summary-row { display: flex; align-items: center; justify-content: center;
+    gap: 18px; min-height: 28px; }
+  .diag-footer .timing { font-size: 14px; color: var(--fg); font-weight: 600;
+    opacity: 0; transition: opacity 0.3s; }
+  .simple-diagram.complete .diag-footer .timing { opacity: 1; }
+  .panel-header .status.done { color: var(--accent); }
+  .agent-pill { position: absolute; bottom: 14px; padding: 4px 10px; border-radius: 6px;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600;
+    background: rgba(7,8,13,0.85); border: 1px solid rgba(255,255,255,0.10); pointer-events: none; }
+  .agent-pill.alice   { color: var(--planner); border-color: var(--planner); }
+  .agent-pill.charlie { color: var(--critic); border-color: var(--critic); }
+  .agent-pill.bob     { color: var(--solver); border-color: var(--solver); }
+  .side-panel { background: var(--bg); display: flex; flex-direction: column;
+    overflow: hidden; min-height: 0; }
+  .side-panel .section { padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.06);
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .side-panel .section:last-child { border-bottom: 0; }
+  .side-panel .section .tag { font-size: 10px; text-transform: uppercase;
+    letter-spacing: 0.06em; font-weight: 600; margin-bottom: 6px; flex-shrink: 0; }
+  .side-panel .section .body { font-size: 12px; line-height: 1.55;
+    word-break: break-word; color: var(--fg); overflow-y: auto; flex: 1; min-height: 0; }
+  .side-panel .section .body p { margin: 6px 0; }
+  .side-panel .section .body strong { color: #ffe7a3; }
+  .side-panel .section .body ol, .side-panel .section .body ul { padding-left: 18px; margin: 6px 0; }
+  .side-panel .section .body li { margin: 3px 0; }
+  .side-panel .section .body code { background: rgba(255,255,255,0.06); padding: 1px 4px;
+    border-radius: 3px; font-size: 11px; }
+  .side-panel .section .body .katex { font-size: 1em; }
+  .side-panel .section .body .katex-display { margin: 4px 0; overflow-x: auto; overflow-y: hidden; }
+  .side-panel .section.input .body { white-space: pre-wrap; }
+  .side-panel .section.input { flex: 0 0 auto; max-height: 22%; }
+  .side-panel .section.input .tag { color: var(--planner); }
+  .side-panel .section.plan .tag { color: var(--planner); }
+  .side-panel .section.critique .tag { color: var(--critic); }
+  .side-panel .section.answer-tel .tag { color: var(--solver); }
+  .side-panel .section.answer-txt .tag { color: var(--solver); }
+  .side-panel .section.plan, .side-panel .section.critique,
+  .side-panel .section.answer-tel, .side-panel .section.answer-txt { flex: 1 1 auto; }
+  .cursor { display: inline-block; width: 7px; height: 13px;
+    margin-left: 2px; vertical-align: middle;
+    animation: blink 1s steps(1) infinite; }
+  .cursor.tel  { background: var(--solver); }
+  .cursor.plan { background: var(--planner); }
+  .cursor.crit { background: var(--critic); }
+  .cursor.txt  { background: var(--text-mas); }
+  @keyframes blink { 50% { opacity: 0; } }
+  .body.done .cursor { display: none; }
+  #bottombar { display: flex; align-items: center; justify-content: center;
+    gap: 16px; padding: 10px 16px; border-top: 1px solid rgba(255,255,255,0.06);
+    background: rgba(7,8,13,0.85); }
+  button { background: rgba(255,255,255,0.04); color: var(--fg);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 8px;
+    padding: 8px 14px; font: inherit; font-size: 12px; cursor: pointer;
+    transition: background 0.15s; }
+  button:hover { background: rgba(255,255,255,0.10); }
+  button.primary { background: var(--accent); color: #1a0d3a;
+    border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #b294f2; }
+  a { color: var(--accent); text-decoration: none; }
+  code { background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 3px; }
+  #global-clock { font-size: 12px; color: var(--dim); }
+  #global-clock code { color: var(--fg); }
+  .speedup { font-size: 13px; color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="panels">
+
+    <!-- LEFT side panel: input + Charlie's TELEPATHY answer -->
+    <div class="side-panel" id="left-side">
+      <div class="section input">
+        <div class="tag">❓ Input prompt</div>
+        <div class="body" id="task-text-left"></div>
+      </div>
+      <div class="section answer-tel">
+        <div class="tag">🧠 Charlie (solver) — telepathy answer</div>
+        <div class="body" id="left-output"><span class="cursor tel"></span></div>
+      </div>
+    </div>
+
+    <!-- LEFT canvas: telepathy scene -->
+    <div class="panel" id="left-panel">
+      <div class="canvas-wrap">
+        <canvas id="left-canvas"></canvas>
+        <div class="panel-header">
+          <div class="method telepathy">🧠 Telepathy (latent handoff)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT canvas: plan/text scene -->
+    <div class="panel" id="right-panel">
+      <div class="canvas-wrap">
+        <canvas id="right-canvas"></canvas>
+        <div class="panel-header">
+          <div class="method plan">📝 Plan (English handoff)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM left: simple agent diagram for telepathy -->
+    <div class="simple-diagram" id="left-simple">
+      <div class="diag-label">latent handoff</div>
+      <div class="agents-row">
+        <div class="agent-box tel" data-agent="alice">Alice<div class="role">planner</div></div>
+        <div class="arrow tel" data-step="ac"></div>
+        <div class="agent-box tel" data-agent="bob">Bob<div class="role">critic</div></div>
+        <div class="arrow tel" data-step="cb"></div>
+        <div class="agent-box tel" data-agent="charlie">Charlie<div class="role">solver</div></div>
+      </div>
+      <div class="diag-footer">
+        <div class="status-stack">
+          <div class="status" id="left-status"></div>
+          <div class="done-text">DONE</div>
+        </div>
+        <div class="progress"><div class="progress-fill" id="left-progress"></div></div>
+        <div class="summary-row">
+          <div class="timing">total: <code id="left-total"></code></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM right: simple agent diagram for text path -->
+    <div class="simple-diagram" id="right-simple">
+      <div class="diag-label">English handoff</div>
+      <div class="agents-row">
+        <div class="agent-box txt" data-agent="alice">Alice<div class="role">planner</div></div>
+        <div class="arrow dashed" data-step="ac"></div>
+        <div class="agent-box txt" data-agent="bob">Bob<div class="role">critic</div></div>
+        <div class="arrow dashed" data-step="cb"></div>
+        <div class="agent-box txt" data-agent="charlie">Charlie<div class="role">solver</div></div>
+      </div>
+      <div class="diag-footer">
+        <div class="status-stack">
+          <div class="status" id="right-status"></div>
+          <div class="done-text">DONE</div>
+        </div>
+        <div class="progress"><div class="progress-fill" id="right-progress"></div></div>
+        <div class="summary-row">
+          <div class="timing">total: <code id="right-total"></code></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT side panel: input + Alice plan + Bob critique + Charlie answer -->
+    <div class="side-panel" id="right-side">
+      <div class="section input">
+        <div class="tag">❓ Input prompt</div>
+        <div class="body" id="task-text-right"></div>
+      </div>
+      <div class="section plan">
+        <div class="tag">📝 Alice (planner)</div>
+        <div class="body" id="plan-body"><span class="cursor plan"></span></div>
+      </div>
+      <div class="section critique">
+        <div class="tag">🧐 Bob (critic)</div>
+        <div class="body" id="critique-body"><span class="cursor crit"></span></div>
+      </div>
+      <div class="section answer-txt">
+        <div class="tag">📖 Charlie (solver) — text answer</div>
+        <div class="body" id="right-output"><span class="cursor txt"></span></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div id="bottombar">
+    <span id="global-clock">t = <code id="clock-ms">0 ms</code> / <code id="total-ms"></code></span>
+    <button id="replay" class="primary">▶ replay</button>
+    <a href="index.html"><button>⤴ single view</button></a>
+  </div>
+</div>
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+    "marked": "https://cdn.jsdelivr.net/npm/marked/lib/marked.esm.js"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { marked } from 'marked';
+
+const data = await fetch('./trajectories.json').then(r => r.json());
+
+// Top bar removed — task and speedup elements no longer exist
+document.getElementById('task-text-left').textContent = data.task;
+document.getElementById('task-text-right').textContent = data.task;
+
+const fmtMs = (ms) => ms >= 1000 ? `${(ms/1000).toFixed(2)} s` : `${Math.round(ms)} ms`;
+document.getElementById('left-total').textContent  = fmtMs(data.timings.latent_path_total_ms);
+document.getElementById('right-total').textContent = fmtMs(data.timings.text_path_total_ms);
+document.getElementById('total-ms').textContent    = fmtMs(data.timings.text_path_total_ms);
+
+// --- Trajectory points (per-agent PCA already in JSON, with X-offset) ---
+const PLANNER_COLOR = 0xff6b6b;
+const CRITIC_COLOR  = 0xc5a8ff;
+const SOLVER_COLOR  = 0x4ecdc4;
+const TEXT_COLOR    = 0xffb547;
+
+const toV = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+const traj = {
+  latent: {
+    planner: data.trajectories.latent.planner.map(toV),
+    critic:  data.trajectories.latent.critic.map(toV),
+    solver:  data.trajectories.latent.solver.map(toV),
+  },
+  text: {
+    planner: data.trajectories.text.planner.map(toV),
+    critic:  data.trajectories.text.critic.map(toV),
+    solver:  data.trajectories.text.solver.map(toV),
+  },
+};
+
+// --- Geometry helpers ---
+function makeEdges(points, colorHex, { radius = 0.008, opacity = 0.95 } = {}) {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity });
+  const upY = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    const len = a.distanceTo(b);
+    if (len < 1e-6) continue;
+    const dir = new THREE.Vector3().subVectors(b, a).normalize();
+    const cyl = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, len, 8, 1, false), mat,
+    );
+    cyl.position.lerpVectors(a, b, 0.5);
+    cyl.quaternion.setFromUnitVectors(upY, dir);
+    group.add(cyl);
+  }
+  group.userData.totalEdges = group.children.length;
+  return group;
+}
+
+function setEdgeFraction(group, frac) {
+  const total = group.userData.totalEdges;
+  if (frac <= 0) { group.visible = false; return; }
+  group.visible = true;
+  const visible = Math.floor(total * frac + 1e-6);
+  group.children.forEach((m, i) => { m.visible = i < visible; });
+}
+
+function makeNodes(points, colorHex, { radius = 0.045 } = {}) {
+  const group = new THREE.Group();
+  const baseColor = new THREE.Color(colorHex);
+  group.userData.spheres = [];
+  points.forEach((p) => {
+    const s = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 16, 16),
+      new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.92 }),
+    );
+    s.position.copy(p);
+    group.add(s);
+    group.userData.spheres.push(s);
+    const halo = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 1.9, 16, 16),
+      new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.10, depthWrite: false }),
+    );
+    halo.position.copy(p);
+    group.add(halo);
+  });
+  return group;
+}
+
+function revealNodes(group, n, frac) {
+  group.children.forEach((m, i) => {
+    const idx = Math.floor(i / 2);
+    m.visible = idx <= (n - 1) * frac + 1e-6;
+  });
+}
+
+// Bridge between two points: solid (latent) or dashed (text)
+function makeBridge(p0, p1, colorHex, { dashed = false, radius = 0.012 } = {}) {
+  if (dashed) {
+    return makeDashedSegment(p0, p1, colorHex, { radius: radius * 0.7 });
+  }
+  // Solid bridge as one cylinder
+  const group = new THREE.Group();
+  const len = p0.distanceTo(p1);
+  if (len < 1e-6) return group;
+  const dir = new THREE.Vector3().subVectors(p1, p0).normalize();
+  const cyl = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, len, 12, 1, false),
+    new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 }),
+  );
+  cyl.position.lerpVectors(p0, p1, 0.5);
+  cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  group.add(cyl);
+  group.userData.totalEdges = 1;
+  return group;
+}
+
+function makeDashedSegment(p0, p1, colorHex, { radius = 0.05, dashes = 18, gapRatio = 0.45 } = {}) {
+  const group = new THREE.Group();
+  const dir = new THREE.Vector3().subVectors(p1, p0);
+  const total = dir.length();
+  if (total < 1e-6) return group;
+  const dashLen = total / dashes * (1 - gapRatio);
+  const stride = total / dashes;
+  const norm = dir.clone().normalize();
+  for (let i = 0; i < dashes; i++) {
+    const a = p0.clone().addScaledVector(norm, i * stride + (stride - dashLen) / 2);
+    const b = a.clone().addScaledVector(norm, dashLen);
+    const segCurve = new THREE.LineCurve3(a, b);
+    const segGeo = new THREE.TubeGeometry(segCurve, 2, radius, 8, false);
+    const segMesh = new THREE.Mesh(segGeo, new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 }));
+    group.add(segMesh);
+  }
+  group.userData.totalEdges = dashes;
+  return group;
+}
+
+// --- Per-panel scene factory ---
+function buildPanel(canvasId, mode) {
+  const canvas = document.getElementById(canvasId);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x07080d);
+  scene.fog = new THREE.FogExp2(0x07080d, 0.018);
+
+  const camera = new THREE.PerspectiveCamera(35, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
+  camera.position.set(0, 0, 9);
+  camera.lookAt(0, 0, 0);
+
+  const controls = new OrbitControls(camera, canvas);
+  controls.enabled = false;
+
+  // Path-specific trajectories: latent or text
+  const pts = mode === 'telepathy' ? traj.latent : traj.text;
+  const plannerLine = makeEdges(pts.planner, PLANNER_COLOR);
+  const criticLine  = makeEdges(pts.critic,  CRITIC_COLOR);
+  const solverLine  = makeEdges(pts.solver,  SOLVER_COLOR);
+  const plannerNodes = makeNodes(pts.planner, PLANNER_COLOR);
+  const criticNodes  = makeNodes(pts.critic,  CRITIC_COLOR);
+  const solverNodes  = makeNodes(pts.solver,  SOLVER_COLOR);
+  scene.add(plannerLine, criticLine, solverLine, plannerNodes, criticNodes, solverNodes);
+
+  // Bridges between the regions
+  const bridgePCColor = mode === 'telepathy' ? CRITIC_COLOR : TEXT_COLOR;
+  const bridgeCSColor = mode === 'telepathy' ? SOLVER_COLOR : TEXT_COLOR;
+  const bridgePC = makeBridge(pts.planner.at(-1), pts.critic[0], bridgePCColor, { dashed: mode !== 'telepathy' });
+  const bridgeCS = makeBridge(pts.critic.at(-1),  pts.solver[0], bridgeCSColor, { dashed: mode !== 'telepathy' });
+  scene.add(bridgePC, bridgeCS);
+
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+
+  return {
+    canvas, renderer, scene, camera, controls, mode, pts,
+    plannerLine, criticLine, solverLine,
+    plannerNodes, criticNodes, solverNodes,
+    bridgePC, bridgeCS,
+    resize,
+  };
+}
+
+const left  = buildPanel('left-canvas',  'telepathy');
+const right = buildPanel('right-canvas', 'plan');
+
+// --- Streaming token panels (markdown + KaTeX) ---
+marked.setOptions({ breaks: true, gfm: true });
+
+// Render math BEFORE marked so the markdown parser doesn't mangle backslashes
+// or interpret `$5.00` as a math delimiter (single-$ is intentionally not used).
+function renderMarkdownAndMath(text) {
+  const placeholders = [];
+  const stash = (html) => {
+    placeholders.push(html);
+    return `@@MATH${placeholders.length - 1}@@`;
+  };
+  // Display math: \[ ... \]   AND   $$ ... $$
+  text = text.replace(/\\\[([\s\S]*?)\\\]/g, (m, body) =>
+    stash(window.katex ? window.katex.renderToString(body.trim(), { displayMode: true, throwOnError: false }) : m));
+  text = text.replace(/\$\$([\s\S]*?)\$\$/g, (m, body) =>
+    stash(window.katex ? window.katex.renderToString(body.trim(), { displayMode: true, throwOnError: false }) : m));
+  // Inline math: \( ... \)
+  text = text.replace(/\\\(([\s\S]*?)\\\)/g, (m, body) =>
+    stash(window.katex ? window.katex.renderToString(body.trim(), { displayMode: false, throwOnError: false }) : m));
+
+  let html = marked.parse(text);
+  html = html.replace(/@@MATH(\d+)@@/g, (m, idx) => placeholders[+idx]);
+  return html;
+}
+
+function makeStreamer(el, tokens, cursorClass) {
+  const cursorHtml = `<span class="cursor ${cursorClass}"></span>`;
+  let lastIdx = -1;
+  return (frac) => {
+    if (!tokens.length) return;
+    const targetIdx = Math.min(tokens.length, Math.floor(frac * tokens.length));
+    if (targetIdx === lastIdx) return;
+    const partial = tokens.slice(0, targetIdx).join('');
+    const done = frac >= 1;
+    el.innerHTML = renderMarkdownAndMath(partial) + (done ? '' : cursorHtml);
+    el.classList.toggle('done', done);
+    el.scrollTop = el.scrollHeight;
+    lastIdx = targetIdx;
+  };
+}
+const streamPlan     = makeStreamer(document.getElementById('plan-body'),     data.token_pieces.planner       || [], 'plan');
+const streamCritique = makeStreamer(document.getElementById('critique-body'), data.token_pieces.critic        || [], 'crit');
+const streamRightOut = makeStreamer(document.getElementById('right-output'),  data.token_pieces.solver_text   || [], 'txt');
+const streamLeftOut  = makeStreamer(document.getElementById('left-output'),   data.token_pieces.solver_latent || [], 'tel');
+
+// --- Animation: real wall-clock pacing keyed off measured timings ---
+const T = data.timings;
+const TOTAL_MS = T.text_path_total_ms;            // text path's total = the whole timeline
+const REVEAL_MS = TOTAL_MS;                        // 1:1 with measured wall-clock
+
+// Phase boundaries as fractions of TOTAL_MS:
+const stage = T.per_stage;
+const F = {
+  // latent path (left canvas) phases:
+  L_planner_end: stage.latent.planner_latent_ms / TOTAL_MS,
+  L_critic_end:  (stage.latent.planner_latent_ms + stage.latent.critic_latent_ms) / TOTAL_MS,
+  L_solver_end:  T.latent_path_total_ms / TOTAL_MS,
+  // text path (right canvas) phases:
+  T_planner_end: stage.text.planner_text_ms / TOTAL_MS,
+  T_critic_end:  (stage.text.planner_text_ms + stage.text.critic_text_ms) / TOTAL_MS,
+  T_solver_end:  1.0,
+};
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const phase = (t, a, b) => clamp01((t - a) / Math.max(b - a, 1e-6));
+
+const leftStatus  = document.getElementById('left-status');
+const rightStatus = document.getElementById('right-status');
+const clockMs     = document.getElementById('clock-ms');
+const leftProgress  = document.getElementById('left-progress');
+const rightProgress = document.getElementById('right-progress');
+
+// Simple-diagram element refs
+const leftDiag = {
+  alice:   document.querySelector('#left-simple [data-agent="alice"]'),
+  charlie: document.querySelector('#left-simple [data-agent="bob"]'),
+  bob:     document.querySelector('#left-simple [data-agent="charlie"]'),
+  ac:      document.querySelector('#left-simple [data-step="ac"]'),
+  cb:      document.querySelector('#left-simple [data-step="cb"]'),
+};
+const rightDiag = {
+  alice:   document.querySelector('#right-simple [data-agent="alice"]'),
+  charlie: document.querySelector('#right-simple [data-agent="bob"]'),
+  bob:     document.querySelector('#right-simple [data-agent="charlie"]'),
+  ac:      document.querySelector('#right-simple [data-step="ac"]'),
+  cb:      document.querySelector('#right-simple [data-step="cb"]'),
+};
+function setBoxState(el, working, done) {
+  el.classList.toggle('working', working);
+  el.classList.toggle('done', done && !working);
+}
+function setArrowState(el, active) {
+  el.classList.toggle('active', active);
+}
+
+let revealStart = performance.now();
+
+function setProgress(t) {
+  // ===== Left canvas (telepathy) =====
+  const Lp = phase(t, 0,             F.L_planner_end);   // planner stage
+  const Lc = phase(t, F.L_planner_end, F.L_critic_end);  // critic stage
+  const Ls = phase(t, F.L_critic_end,  F.L_solver_end);  // solver stage
+
+  setEdgeFraction(left.plannerLine, Lp);
+  revealNodes(left.plannerNodes, left.pts.planner.length, Lp);
+  setEdgeFraction(left.bridgePC, Lp >= 1 ? 1 : 0);
+  setEdgeFraction(left.criticLine, Lc);
+  revealNodes(left.criticNodes, left.pts.critic.length, Lc);
+  setEdgeFraction(left.bridgeCS, Lc >= 1 ? 1 : 0);
+  setEdgeFraction(left.solverLine, Ls);
+  revealNodes(left.solverNodes, left.pts.solver.length, Ls);
+  streamLeftOut(Ls);
+
+  if (Ls >= 1) { leftStatus.textContent = ''; leftStatus.classList.remove('done'); }
+  else if (Ls > 0) { leftStatus.textContent = `Charlie solving (${Math.round(Ls*100)}%)`; leftStatus.classList.remove('done'); }
+  else if (Lc > 0) { leftStatus.textContent = `Bob refining (${Math.round(Lc*100)}%)`; leftStatus.classList.remove('done'); }
+  else { leftStatus.textContent = `Alice planning (${Math.round(Lp*100)}%)`; leftStatus.classList.remove('done'); }
+
+  // Bottom-left simple diagram (telepathy)
+  setBoxState(leftDiag.alice,   Lp > 0 && Lp < 1, Lp >= 1);
+  setArrowState(leftDiag.ac,    Lp >= 1);
+  setBoxState(leftDiag.charlie, Lc > 0 && Lc < 1, Lc >= 1);
+  setArrowState(leftDiag.cb,    Lc >= 1);
+  setBoxState(leftDiag.bob,     Ls > 0 && Ls < 1, Ls >= 1);
+  document.getElementById('left-simple').classList.toggle('complete', Ls >= 1);
+  leftProgress.style.width = (clamp01(t / F.L_solver_end) * 100) + '%';
+  document.querySelector('#left-panel .panel-header').classList.toggle('done', Ls >= 1);
+
+  // ===== Right canvas (text) =====
+  const Tp = phase(t, 0,             F.T_planner_end);
+  const Tc = phase(t, F.T_planner_end, F.T_critic_end);
+  const Ts = phase(t, F.T_critic_end,  F.T_solver_end);
+
+  // Sequence: trajectory draws fully, THEN the bridge (English plan/critique) writes.
+  // Trajectory takes the first 25% of the agent's stage time; bridge takes the rest.
+  const plannerTrajF = clamp01(Tp / 0.25);
+  const plannerBridgeF = clamp01((Tp - 0.25) / 0.75);
+  const criticTrajF  = clamp01(Tc / 0.25);
+  const criticBridgeF = clamp01((Tc - 0.25) / 0.75);
+
+  setEdgeFraction(right.plannerLine, plannerTrajF);
+  revealNodes(right.plannerNodes, right.pts.planner.length, plannerTrajF);
+  setEdgeFraction(right.bridgePC, plannerBridgeF);
+  streamPlan(plannerBridgeF);
+
+  setEdgeFraction(right.criticLine, criticTrajF);
+  revealNodes(right.criticNodes, right.pts.critic.length, criticTrajF);
+  setEdgeFraction(right.bridgeCS, criticBridgeF);
+  streamCritique(criticBridgeF);
+
+  setEdgeFraction(right.solverLine, Ts);
+  revealNodes(right.solverNodes, right.pts.solver.length, Ts);
+  streamRightOut(Ts);
+
+  if (Ts >= 1) { rightStatus.textContent = ''; rightStatus.classList.remove('done'); }
+  else if (Ts > 0) { rightStatus.textContent = `Charlie solving (${Math.round(Ts*100)}%)`; rightStatus.classList.remove('done'); }
+  else if (Tc > 0) { rightStatus.textContent = `Bob writing critique (${Math.round(Tc*100)}%)`; rightStatus.classList.remove('done'); }
+  else { rightStatus.textContent = `Alice writing plan (${Math.round(Tp*100)}%)`; rightStatus.classList.remove('done'); }
+
+  // Bottom-right simple diagram (text path)
+  setBoxState(rightDiag.alice,   Tp > 0 && Tp < 1, Tp >= 1);
+  setArrowState(rightDiag.ac,    Tp >= 1);
+  setBoxState(rightDiag.charlie, Tc > 0 && Tc < 1, Tc >= 1);
+  setArrowState(rightDiag.cb,    Tc >= 1);
+  setBoxState(rightDiag.bob,     Ts > 0 && Ts < 1, Ts >= 1);
+  document.getElementById('right-simple').classList.toggle('complete', Ts >= 1);
+  rightProgress.style.width = (clamp01(t) * 100) + '%';
+  document.querySelector('#right-panel .panel-header').classList.toggle('done', Ts >= 1);
+
+  clockMs.textContent = fmtMs(t * TOTAL_MS);
+}
+
+// Oscillating sweep: -45° to +45° around target.y, period ~12 s
+function applySweep(panel) {
+  if (panel.camera.userData.baseDist === undefined) {
+    panel.camera.userData.baseDist = panel.camera.position.length();
+    panel.camera.userData.baseY    = panel.camera.position.y;
+  }
+  const base = panel.camera.userData.baseDist;
+  const baseY = panel.camera.userData.baseY;
+  const tSec = performance.now() * 0.001;
+  const angle = Math.sin(tSec * (2 * Math.PI / 12)) * (Math.PI / 4);
+  const horiz = Math.sqrt(base * base - baseY * baseY);
+  panel.camera.position.set(horiz * Math.sin(angle), baseY, horiz * Math.cos(angle));
+  panel.camera.lookAt(0, 0, 0);
+}
+
+function tick() {
+  const elapsed = performance.now() - revealStart;
+  const t = Math.min(1, elapsed / REVEAL_MS);
+  setProgress(t);
+  applySweep(left);
+  applySweep(right);
+  left.renderer.render(left.scene, left.camera);
+  right.renderer.render(right.scene, right.camera);
+  requestAnimationFrame(tick);
+}
+tick();
+
+document.getElementById('replay').addEventListener('click', () => {
+  revealStart = performance.now();
+});
+
+window.addEventListener('resize', () => {
+  left.resize();
+  right.resize();
+});
+</script>
+</body>
+</html>

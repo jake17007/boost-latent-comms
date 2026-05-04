@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>RecursiveMAS — Latent vs Plan handoff (real run)</title>
+<style>
+  :root {
+    --bg: #07080d;
+    --fg: #d8dce6;
+    --dim: #6b7280;
+    --planner: #ff6b6b;
+    --critic:  #c5a8ff;
+    --solver:  #4ecdc4;
+    --text-mas: #ffb547;
+    --accent:  #c5a8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
+  #scene { position: fixed; inset: 0; cursor: grab; }
+  #scene.hovering { cursor: pointer; }
+  #scene:active { cursor: grabbing; }
+  .panel { position: fixed; padding: 16px 18px; background: rgba(7,8,13,0.85);
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px); font-size: 12px; line-height: 1.55; max-width: 360px; }
+  .panel h1 { font-size: 13px; margin: 0 0 6px; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--accent); font-weight: 600; }
+  .panel .sub { color: var(--dim); font-size: 11px; margin-bottom: 10px; }
+  #info { top: 18px; left: 18px; }
+  #legend { top: 18px; right: 18px; font-size: 11px; }
+  #stats { bottom: 18px; left: 18px; font-size: 11px; }
+  #controls { bottom: 18px; right: 18px; display: flex; gap: 8px; }
+  button { background: rgba(255,255,255,0.04); color: var(--fg);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 8px;
+    padding: 8px 14px; font: inherit; font-size: 12px; cursor: pointer; }
+  button:hover { background: rgba(255,255,255,0.10); }
+  button.primary { background: var(--accent); color: #1a0d3a; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #b294f2; }
+  a { color: inherit; text-decoration: none; }
+  code { background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 3px; }
+  .legend-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; }
+  .swatch.dashed { background: repeating-linear-gradient(45deg, var(--text-mas) 0 3px, transparent 3px 6px);
+    border: 1px solid var(--text-mas); }
+  .label { position: absolute; pointer-events: auto; cursor: pointer; font-size: 11px;
+    padding: 4px 9px; background: rgba(7,8,13,0.92); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 4px; white-space: nowrap; transform: translate(-50%, -50%);
+    transition: opacity 0.3s, background 0.15s, transform 0.1s; user-select: none; opacity: 0; }
+  .label:hover { background: rgba(255,255,255,0.10); transform: translate(-50%, -50%) scale(1.04); }
+  #popup { position: fixed; max-width: 380px; padding: 12px 14px;
+    background: rgba(7,8,13,0.96); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 10px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    font-size: 12px; line-height: 1.5; z-index: 10; opacity: 0; pointer-events: none;
+    transform: translate(20px, -50%); transition: opacity 0.15s; }
+  #popup.visible { opacity: 1; pointer-events: auto; }
+  #popup .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
+    margin-bottom: 6px; font-weight: 600; }
+  #popup .body { color: var(--fg); white-space: pre-wrap; word-break: break-word;
+    max-height: 50vh; overflow-y: auto; }
+  #popup .close { position: absolute; top: 6px; right: 8px; cursor: pointer;
+    color: var(--dim); font-size: 16px; line-height: 1; padding: 2px 6px; }
+  #popup .close:hover { color: var(--fg); }
+  .speedup { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="info" class="panel">
+  <h1>RecursiveMAS — real run</h1>
+  <div class="sub">Sequential-Light: Alice (Qwen3-1.7B) → Bob (Llama-3.2-1B) → Charlie (Qwen2.5-Math-1.5B)</div>
+  <p><strong>Task:</strong> <span id="task"></span></p>
+  <p style="color: var(--dim); font-size: 11px;">
+    Each dot = one transformer layer. Solid bridges = trained adapter (telepathy).
+    Dashed bridges = English handoff. Click any label to see what an agent did.
+  </p>
+</div>
+
+<div id="legend" class="panel">
+  <div class="legend-row"><span class="swatch" style="background: var(--planner)"></span> Alice (planner)</div>
+  <div class="legend-row"><span class="swatch" style="background: var(--critic)"></span> Bob (critic)</div>
+  <div class="legend-row"><span class="swatch" style="background: var(--solver)"></span> Charlie (solver)</div>
+  <div class="legend-row"><span class="swatch" style="background: var(--solver); height: 4px;"></span> latent bridge (instant adapter)</div>
+  <div class="legend-row"><span class="swatch dashed"></span> text bridge (slow English)</div>
+</div>
+
+<div id="stats" class="panel">
+  <div>
+    <span style="color: var(--solver)">latent</span>: <code id="latent-ms"></code>
+    &nbsp;·&nbsp;
+    <span style="color: var(--text-mas)">text</span>: <code id="text-ms"></code>
+    &nbsp;·&nbsp;
+    <span class="speedup"><code id="speedup"></code> faster</span>
+  </div>
+  <div style="font-size: 10.5px; color: var(--dim); margin-top: 4px;">
+    measured wall-clock on Mac MPS · 1:1 real-time playback
+  </div>
+</div>
+
+<div id="controls">
+  <button id="replay" class="primary">▶ replay</button>
+  <button id="rotate">pause rotation</button>
+  <a href="split.html"><button>⇄ side-by-side</button></a>
+</div>
+
+<div id="popup">
+  <div class="close" id="popup-close">×</div>
+  <div class="tag" id="popup-tag"></div>
+  <div class="body" id="popup-body"></div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const data = await fetch('./trajectories.json').then(r => r.json());
+document.getElementById('task').textContent = data.task;
+const fmtMs = (ms) => ms >= 1000 ? `${(ms/1000).toFixed(2)} s` : `${Math.round(ms)} ms`;
+document.getElementById('latent-ms').textContent = fmtMs(data.timings.latent_path_total_ms);
+document.getElementById('text-ms').textContent   = fmtMs(data.timings.text_path_total_ms);
+document.getElementById('speedup').textContent   = data.timings.speedup.toFixed(2) + '×';
+
+const PLANNER_COLOR = 0xff6b6b;
+const CRITIC_COLOR  = 0xc5a8ff;
+const SOLVER_COLOR  = 0x4ecdc4;
+const TEXT_COLOR    = 0xffb547;
+
+const toV = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+// Index combined view: show the LATENT-path trajectories (the headline win).
+// Split view shows both paths' trajectories side by side.
+const plannerPts = data.trajectories.latent.planner.map(toV);
+const criticPts  = data.trajectories.latent.critic.map(toV);
+const solverPts  = data.trajectories.latent.solver.map(toV);
+
+const TEXTS = {
+  planner: { tag: '📝 Alice (planner) — generated plan', color: '#ff6b6b', body: data.texts.planner },
+  critic:  { tag: '🧐 Bob (critic) — refined plan',   color: '#c5a8ff', body: data.texts.critic  },
+  solver_latent: { tag: '🧠 Charlie (solver) — telepathy answer', color: '#4ecdc4', body: data.texts.solver_latent },
+  solver_text:   { tag: '📖 Charlie (solver) — text answer',      color: '#ffb547', body: data.texts.solver_text   },
+};
+
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07080d);
+scene.fog = new THREE.FogExp2(0x07080d, 0.018);
+const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 0, 9);
+camera.lookAt(0, 0, 0);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enabled = false;
+
+
+function makeEdges(points, colorHex, { radius = 0.008, opacity = 0.95 } = {}) {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity });
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    const len = a.distanceTo(b);
+    if (len < 1e-6) continue;
+    const dir = new THREE.Vector3().subVectors(b, a).normalize();
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 8, 1, false), mat);
+    cyl.position.lerpVectors(a, b, 0.5);
+    cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    group.add(cyl);
+  }
+  group.userData.totalEdges = group.children.length;
+  return group;
+}
+
+function setEdgeFraction(group, frac) {
+  const total = group.userData.totalEdges;
+  if (frac <= 0) { group.visible = false; return; }
+  group.visible = true;
+  const visible = Math.floor(total * frac + 1e-6);
+  group.children.forEach((m, i) => { m.visible = i < visible; });
+}
+
+function makeNodes(points, colorHex, { radius = 0.045, kind = '' } = {}) {
+  const group = new THREE.Group();
+  const baseColor = new THREE.Color(colorHex);
+  group.userData.spheres = [];
+  points.forEach((p, i) => {
+    const s = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 16, 16),
+      new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.92 }),
+    );
+    s.position.copy(p); s.userData.kind = kind; s.userData.layer = i;
+    group.add(s); group.userData.spheres.push(s);
+    const halo = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 1.9, 16, 16),
+      new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.10, depthWrite: false }),
+    );
+    halo.position.copy(p); halo.userData.isHalo = true;
+    group.add(halo);
+  });
+  return group;
+}
+
+function makeBridge(p0, p1, colorHex, { dashed = false, radius = 0.012 } = {}) {
+  if (dashed) {
+    const group = new THREE.Group();
+    const dir = new THREE.Vector3().subVectors(p1, p0);
+    const total = dir.length(); if (total < 1e-6) return group;
+    const dashes = 18, gapRatio = 0.45;
+    const dashLen = total / dashes * (1 - gapRatio);
+    const stride = total / dashes;
+    const norm = dir.clone().normalize();
+    for (let i = 0; i < dashes; i++) {
+      const a = p0.clone().addScaledVector(norm, i * stride + (stride - dashLen) / 2);
+      const b = a.clone().addScaledVector(norm, dashLen);
+      const segGeo = new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 2, radius * 0.85, 8, false);
+      const segMesh = new THREE.Mesh(segGeo, new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 }));
+      group.add(segMesh);
+    }
+    group.userData.totalEdges = dashes;
+    return group;
+  }
+  const group = new THREE.Group();
+  const len = p0.distanceTo(p1); if (len < 1e-6) return group;
+  const dir = new THREE.Vector3().subVectors(p1, p0).normalize();
+  const cyl = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, len, 12, 1, false),
+    new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 }),
+  );
+  cyl.position.lerpVectors(p0, p1, 0.5);
+  cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  group.add(cyl);
+  group.userData.totalEdges = 1;
+  return group;
+}
+
+const plannerLine = makeEdges(plannerPts, PLANNER_COLOR);
+const criticLine  = makeEdges(criticPts,  CRITIC_COLOR);
+const solverLine  = makeEdges(solverPts,  SOLVER_COLOR);
+const plannerNodes = makeNodes(plannerPts, PLANNER_COLOR, { kind: 'planner' });
+const criticNodes  = makeNodes(criticPts,  CRITIC_COLOR,  { kind: 'critic' });
+const solverNodes  = makeNodes(solverPts,  SOLVER_COLOR,  { kind: 'solver' });
+
+// Latent bridges (solid)
+const latentBridge_AC = makeBridge(plannerPts.at(-1), criticPts[0], SOLVER_COLOR, { radius: 0.012 });
+const latentBridge_CB = makeBridge(criticPts.at(-1),  solverPts[0], SOLVER_COLOR, { radius: 0.012 });
+// Text bridges (dashed) — same endpoints, but rendered as dashes; shifted slightly so they don't overlap visually
+const textBridge_AC   = makeBridge(plannerPts.at(-1).clone().add(new THREE.Vector3(0,0.12,0)), criticPts[0].clone().add(new THREE.Vector3(0,0.12,0)), TEXT_COLOR, { dashed: true });
+const textBridge_CB   = makeBridge(criticPts.at(-1).clone().add(new THREE.Vector3(0,0.12,0)),  solverPts[0].clone().add(new THREE.Vector3(0,0.12,0)),  TEXT_COLOR, { dashed: true });
+
+scene.add(plannerLine, criticLine, solverLine, plannerNodes, criticNodes, solverNodes,
+          latentBridge_AC, latentBridge_CB, textBridge_AC, textBridge_CB);
+
+// Labels for each region's start/end
+function makeLabel(text, color) {
+  const el = document.createElement('div');
+  el.className = 'label'; el.textContent = text;
+  el.style.color = color; el.style.borderColor = color;
+  document.body.appendChild(el);
+  return el;
+}
+const labels = [
+  { el: makeLabel('Alice — start', '#ff6b6b'), pos: plannerPts[0].clone().add(new THREE.Vector3(0, 0.32, 0)), kind: 'planner' },
+  { el: makeLabel('Alice — done', '#ff6b6b'),  pos: plannerPts.at(-1).clone().add(new THREE.Vector3(0, 0.32, 0)), kind: 'planner' },
+  { el: makeLabel('Bob — start', '#c5a8ff'), pos: criticPts[0].clone().add(new THREE.Vector3(0, 0.32, 0)),  kind: 'critic' },
+  { el: makeLabel('Bob — done', '#c5a8ff'),  pos: criticPts.at(-1).clone().add(new THREE.Vector3(0, 0.32, 0)), kind: 'critic' },
+  { el: makeLabel('Charlie — telepathy', '#4ecdc4'), pos: solverPts.at(-1).clone().add(new THREE.Vector3(0, 0.42, 0)), kind: 'solver_latent' },
+  { el: makeLabel('Charlie — text', '#ffb547'),       pos: solverPts.at(-1).clone().add(new THREE.Vector3(0, -0.42, 0)), kind: 'solver_text' },
+];
+
+const popup = document.getElementById('popup');
+const popupTag = document.getElementById('popup-tag');
+const popupBody = document.getElementById('popup-body');
+let pinnedPos = null;
+
+function showPopup(kind, pos) {
+  const t = TEXTS[kind];
+  if (!t) return;
+  popupTag.textContent = t.tag;
+  popupTag.style.color = t.color;
+  popup.style.borderColor = t.color;
+  popupBody.textContent = t.body || '(empty)';
+  popup.classList.add('visible');
+  pinnedPos = pos;
+}
+function hidePopup() { popup.classList.remove('visible'); pinnedPos = null; }
+document.getElementById('popup-close').addEventListener('click', hidePopup);
+
+labels.forEach(({ el, kind, pos }) => {
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    controls.autoRotate = false;
+    document.getElementById('rotate').textContent = 'resume rotation';
+    showPopup(kind, pos);
+  });
+});
+
+function updateLabels() {
+  labels.forEach(({ el, pos }) => {
+    const v = pos.clone().project(camera);
+    if (v.z > 1 || v.z < -1) { el.style.opacity = 0; return; }
+    el.style.left  = (v.x * 0.5 + 0.5) * window.innerWidth + 'px';
+    el.style.top   = (-v.y * 0.5 + 0.5) * window.innerHeight + 'px';
+    el.style.opacity = 0.9;
+  });
+}
+
+function updatePopup() {
+  if (!pinnedPos) return;
+  const v = pinnedPos.clone().project(camera);
+  if (v.z > 1) { popup.classList.remove('visible'); return; }
+  popup.style.left = (v.x * 0.5 + 0.5) * window.innerWidth + 'px';
+  popup.style.top  = (-v.y * 0.5 + 0.5) * window.innerHeight + 'px';
+}
+
+// Animation: real wall-clock pacing for both modes overlaid
+const T = data.timings;
+const TOTAL_MS = T.text_path_total_ms;
+const REVEAL_MS = TOTAL_MS;
+let revealStart = performance.now();
+const stage = T.per_stage;
+const F = {
+  L_planner_end: stage.latent.planner_latent_ms / TOTAL_MS,
+  L_critic_end:  (stage.latent.planner_latent_ms + stage.latent.critic_latent_ms) / TOTAL_MS,
+  L_solver_end:  T.latent_path_total_ms / TOTAL_MS,
+  T_planner_end: stage.text.planner_text_ms / TOTAL_MS,
+  T_critic_end:  (stage.text.planner_text_ms + stage.text.critic_text_ms) / TOTAL_MS,
+};
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const phase = (t, a, b) => clamp01((t - a) / Math.max(b - a, 1e-6));
+
+function revealNodes(group, n, frac) {
+  group.children.forEach((m, i) => {
+    const idx = Math.floor(i / 2);
+    m.visible = idx <= (n - 1) * frac + 1e-6;
+  });
+}
+
+function setProgress(t) {
+  // Trajectories: paced by latent stages (faster path) so they all show on screen
+  const Lp = phase(t, 0,             F.L_planner_end);
+  const Lc = phase(t, F.L_planner_end, F.L_critic_end);
+  const Ls = phase(t, F.L_critic_end,  F.L_solver_end);
+  setEdgeFraction(plannerLine, Lp);  revealNodes(plannerNodes, plannerPts.length, Lp);
+  setEdgeFraction(criticLine,  Lc);  revealNodes(criticNodes,  criticPts.length,  Lc);
+  setEdgeFraction(solverLine,  Ls);  revealNodes(solverNodes,  solverPts.length,  Ls);
+
+  // Latent bridges: pop in instantly when handoff completes
+  setEdgeFraction(latentBridge_AC, Lp >= 1 ? 1 : 0);
+  setEdgeFraction(latentBridge_CB, Lc >= 1 ? 1 : 0);
+
+  // Text bridges: write progressively across text-stage time
+  const Tp = phase(t, 0,             F.T_planner_end);
+  const Tc = phase(t, F.T_planner_end, F.T_critic_end);
+  setEdgeFraction(textBridge_AC, Tp);
+  setEdgeFraction(textBridge_CB, Tc);
+}
+
+// Oscillating sweep: -45° to +45° around y-axis, period ~12s
+const baseDist = camera.position.length();
+const baseY    = camera.position.y;
+let sweepEnabled = true;
+let sweepPhase = 0;
+let lastSweepTime = performance.now();
+function applySweep() {
+  const now = performance.now();
+  if (sweepEnabled) sweepPhase += (now - lastSweepTime) * 0.001 * (2 * Math.PI / 12);
+  lastSweepTime = now;
+  const angle = Math.sin(sweepPhase) * (Math.PI / 4);
+  const horiz = Math.sqrt(baseDist * baseDist - baseY * baseY);
+  camera.position.set(horiz * Math.sin(angle), baseY, horiz * Math.cos(angle));
+  camera.lookAt(0, 0, 0);
+}
+
+function tick() {
+  const elapsed = performance.now() - revealStart;
+  const t = Math.min(1, elapsed / REVEAL_MS);
+  setProgress(t);
+  applySweep();
+  renderer.render(scene, camera);
+  updateLabels();
+  updatePopup();
+  requestAnimationFrame(tick);
+}
+tick();
+
+document.getElementById('replay').addEventListener('click', () => { revealStart = performance.now(); });
+const rotateBtn = document.getElementById('rotate');
+rotateBtn.addEventListener('click', () => {
+  sweepEnabled = !sweepEnabled;
+  rotateBtn.textContent = sweepEnabled ? 'pause rotation' : 'resume rotation';
+});
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+</script>
+</body>
+</html>

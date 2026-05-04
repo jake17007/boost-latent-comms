@@ -1,0 +1,22 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Cloned third-party repo (RecursiveMAS)
+recursivemas/
+
+# Render artifacts (hyperframes outputs are large MOVs / project files)
+hyperframes/
+
+# Generated demo data (regenerable from compute.py)
+viz/trajectories.json
+
+# macOS junk
+.DS_Store
